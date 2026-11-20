@@ -52,6 +52,14 @@ definitions:
       server_time:
         type: string
     type: object
+  httpapi.retrySummaryRequest:
+    properties:
+      attempt:
+        minimum: 1
+        type: integer
+    required:
+    - attempt
+    type: object
   httpapi.saveLinkRequest:
     properties:
       url:
@@ -86,6 +94,8 @@ definitions:
         type: string
       submitted_url:
         type: string
+      summary:
+        $ref: '#/definitions/link.Summary'
       title:
         type: string
       warnings:
@@ -101,6 +111,8 @@ definitions:
         type: integer
       submitted_url:
         type: string
+      summary:
+        $ref: '#/definitions/link.Summary'
       title:
         type: string
       warnings:
@@ -117,6 +129,22 @@ definitions:
       next_cursor:
         type: string
       server_time:
+        type: string
+    type: object
+  link.Summary:
+    properties:
+      attempt:
+        minimum: 1
+        type: integer
+      bullets:
+        items:
+          type: string
+        type: array
+      state:
+        enum:
+        - processing
+        - ready
+        - failed
         type: string
     type: object
   linkprocessing.Block:
@@ -382,6 +410,8 @@ paths:
       - links
   /api/links/{id}/document:
     get:
+      description: Includes the current summary state when available, independently
+        of article readability.
       parameters:
       - description: Link UUID
         in: path
@@ -480,11 +510,73 @@ paths:
       summary: Retry an unavailable or failed article
       tags:
       - links
+  /api/links/{id}/summary/retry:
+    post:
+      consumes:
+      - application/json
+      description: Requires a session and matching Origin through the loopback proxy.
+        Replay with the original attempt returns the current card without scheduling
+        another attempt.
+      parameters:
+      - description: Link UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Observed summary attempt
+        in: body
+        name: retry
+        required: true
+        schema:
+          $ref: '#/definitions/httpapi.retrySummaryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.retryLinkResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "409":
+          description: summary_retry_conflict
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "415":
+          description: Unsupported Media Type
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.errorResponse'
+      summary: Retry a failed article summary
+      tags:
+      - links
   /api/links/statuses:
     get:
       description: Expired processing attempts are failed with reason timeout, independently
         of worker availability. server_time anchors the 30-second waiting message;
-        reload does not reset requested_at or deadline_at.
+        reload does not reset requested_at or deadline_at. Includes active summary
+        generation for ready articles.
       parameters:
       - description: Up to 100 comma-separated UUIDs; omitted to discover processing
           cards

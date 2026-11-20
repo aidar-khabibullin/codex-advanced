@@ -20,7 +20,7 @@ func (s *Service) Retry(ctx context.Context, owner, id string, generation int) (
 		return Card{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	card, err := scanCard(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM links WHERE user_id=$1 AND id=$2 FOR UPDATE`, owner, id))
+	card, err := s.scanCard(tx.QueryRowContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE user_id=$1 AND id=$2 FOR UPDATE`, owner, id))
 	if err != nil {
 		return Card{}, err
 	}
@@ -50,7 +50,7 @@ func (s *Service) Retry(ctx context.Context, owner, id string, generation int) (
 	if err != nil {
 		return Card{}, err
 	}
-	card, err = scanCard(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM links WHERE id=$1`, id))
+	card, err = s.scanCard(tx.QueryRowContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE id=$1`, id))
 	if err != nil {
 		return Card{}, err
 	}

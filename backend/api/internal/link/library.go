@@ -30,6 +30,7 @@ type Card struct {
 	CreatedAt    time.Time       `json:"created_at"`
 	RequestedAt  time.Time       `json:"requested_at"`
 	DeadlineAt   time.Time       `json:"deadline_at"`
+	Summary      *Summary        `json:"summary,omitempty"`
 	CanRead      bool            `json:"can_read"`
 }
 type Page struct {
@@ -37,9 +38,14 @@ type Page struct {
 	NextCursor string    `json:"next_cursor"`
 	ServerTime time.Time `json:"server_time"`
 }
-type Service struct{ db *sql.DB }
+type Service struct {
+	db              *sql.DB
+	summaryConfigID string
+}
 
-func NewService(db *sql.DB) *Service { return &Service{db: db} }
+func NewService(db *sql.DB) *Service {
+	return &Service{db: db, summaryConfigID: linkprocessing.SummaryConfigFromEnv().ID()}
+}
 
 // The projection also fences the instant between expiry maintenance and SELECT.
 const columns = `id::text,submitted_url,title,
@@ -49,10 +55,14 @@ const columns = `id::text,submitted_url,title,
 
 type scanner interface{ Scan(...any) error }
 
-func scanCard(row scanner) (Card, error) {
+func (s *Service) scanCard(row scanner) (Card, error) {
 	var c Card
-	err := row.Scan(&c.ID, &c.SubmittedURL, &c.Title, &c.State, &c.Generation, &c.Reason, &c.Warnings, &c.CreatedAt, &c.RequestedAt, &c.DeadlineAt)
+	var summary []byte
+	err := row.Scan(&c.ID, &c.SubmittedURL, &c.Title, &c.State, &c.Generation, &c.Reason, &c.Warnings, &c.CreatedAt, &c.RequestedAt, &c.DeadlineAt, &summary)
 	c.CanRead = c.State == "ready"
+	if c.CanRead {
+		c.Summary = s.visibleSummary(summary)
+	}
 	if err == nil && c.State != "processing" && (c.Title == nil || strings.TrimSpace(*c.Title) == "") {
 		if u, parseErr := url.Parse(c.SubmittedURL); parseErr == nil {
 			title := u.Hostname()
@@ -105,7 +115,7 @@ func (s *Service) Save(ctx context.Context, owner, raw string) (Card, bool, erro
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, owner+fmt.Sprintf("%x", digest)); err != nil {
 		return Card{}, false, err
 	}
-	existing, err := scanCard(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM links WHERE user_id=$1 AND dedup_digest=$2 AND dedup_key=$3`, owner, digest[:], key))
+	existing, err := s.scanCard(tx.QueryRowContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE user_id=$1 AND dedup_digest=$2 AND dedup_key=$3`, owner, digest[:], key))
 	if err == nil {
 		return existing, false, tx.Commit()
 	}
@@ -124,7 +134,7 @@ func (s *Service) Save(ctx context.Context, owner, raw string) (Card, bool, erro
 	if err = linkprocessing.StartInitialBudget(ctx, tx, id); err != nil {
 		return Card{}, false, err
 	}
-	card, err := scanCard(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM links WHERE id=$1`, id))
+	card, err := s.scanCard(tx.QueryRowContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE id=$1`, id))
 	if err != nil {
 		return Card{}, false, err
 	}
@@ -137,7 +147,7 @@ func (s *Service) Get(ctx context.Context, owner, id string) (Card, error) {
 	if err := linkprocessing.Expire(ctx, s.db, owner); err != nil {
 		return Card{}, err
 	}
-	return scanCard(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM links WHERE user_id=$1 AND id=$2`, owner, id))
+	return s.scanCard(s.db.QueryRowContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE user_id=$1 AND id=$2`, owner, id))
 }
 
 type cursor struct {
@@ -181,13 +191,20 @@ func (s *Service) list(ctx context.Context, owner, encoded string, limit int, ac
 			return page, ErrInvalidCursor
 		}
 	}
-	query := `SELECT ` + columns + ` FROM links WHERE user_id=$1`
+	query := `SELECT ` + s.cardColumns() + ` FROM links WHERE user_id=$1`
 	args := []any{owner, limit + 1}
 	if active {
-		query += ` AND state='processing'`
+		if s.summaryConfigID == "" {
+			query += ` AND state='processing'`
+		} else {
+			query += ` AND (state='processing' OR (state='ready' AND EXISTS (
+ SELECT 1 FROM snapshots s WHERE s.link_id=links.id AND s.generation=links.generation
+ AND s.summary_state='processing' AND s.summary_config=$3 AND ` + providerAvailable + `)))`
+			args = append(args, s.summaryConfigID)
+		}
 	}
 	if encoded != "" {
-		query += ` AND (created_at,id)<($3,$4)`
+		query += fmt.Sprintf(` AND (created_at,id)<($%d,$%d)`, len(args)+1, len(args)+2)
 		args = append(args, after.CreatedAt, after.ID)
 	}
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY created_at DESC,id DESC LIMIT $2`, args...)
@@ -196,7 +213,7 @@ func (s *Service) list(ctx context.Context, owner, encoded string, limit int, ac
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		card, err := scanCard(rows)
+		card, err := s.scanCard(rows)
 		if err != nil {
 			return page, err
 		}

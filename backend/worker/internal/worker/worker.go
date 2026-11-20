@@ -14,6 +14,7 @@ import (
 	"linkbook/linkprocessing"
 	"linkbook/worker/internal/extract"
 	"linkbook/worker/internal/safehttp"
+	"linkbook/worker/internal/summary"
 )
 
 type Fetcher interface {
@@ -48,6 +49,19 @@ func RunWith(ctx context.Context, dsn string, client Fetcher) error {
 	db.SetMaxIdleConns(2)
 	if err = waitSchema(ctx, db); err != nil {
 		return err
+	}
+	summaryConfig := linkprocessing.SummaryConfigFromEnv()
+	if summaryConfig.Enabled() {
+		summaryCtx, stopSummaries := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			summary.Run(summaryCtx, db, summaryConfig)
+		}()
+		defer func() {
+			stopSummaries()
+			<-done
+		}()
 	}
 	slog.Info("Worker started")
 	ticker := time.NewTicker(500 * time.Millisecond)
@@ -177,6 +191,9 @@ func process(parent context.Context, db *sql.DB, client Fetcher, e linkprocessin
 	// including time spent waiting for SQL locks. SQL fences remain authoritative.
 	commitCtx, cancelCommit := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelCommit()
+	if result.Document != nil {
+		result.SummaryConfigID = linkprocessing.SummaryConfigFromEnv().ID()
+	}
 	published, err := linkprocessing.Publish(commitCtx, db, e, result)
 	outcome = "rejected"
 	if published {
@@ -201,7 +218,7 @@ func waitSchema(ctx context.Context, db *sql.DB) error {
 		err := db.QueryRowContext(probe, `SELECT to_regclass('links') IS NOT NULL AND to_regclass('processing_jobs') IS NOT NULL AND to_regclass('snapshots') IS NOT NULL AND to_regclass('assets') IS NOT NULL`).Scan(&compatible)
 		if err == nil && compatible {
 			// Parse all required fields; an older/incompatible shape is not accepted.
-			_, err = db.ExecContext(probe, `SELECT l.fetch_url,l.generation,l.deadline_at,j.execution_token,j.lease_expires_at,s.schema_version,s.document FROM links l LEFT JOIN processing_jobs j ON j.link_id=l.id LEFT JOIN snapshots s ON s.link_id=l.id LIMIT 0`)
+			_, err = db.ExecContext(probe, `SELECT l.fetch_url,l.generation,l.deadline_at,j.execution_token,j.lease_expires_at,s.schema_version,s.document,s.summary_config,s.summary_state,s.summary_attempt,s.summary_bullets,s.summary_lease_until FROM links l LEFT JOIN processing_jobs j ON j.link_id=l.id LEFT JOIN snapshots s ON s.link_id=l.id LEFT JOIN summary_provider_status p ON p.config_id=s.summary_config LIMIT 0`)
 			if err == nil {
 				cancel()
 				return nil
@@ -209,14 +226,14 @@ func waitSchema(ctx context.Context, db *sql.DB) error {
 		}
 		cancel()
 		if !warned {
-			slog.Warn("Waiting for PostgreSQL and compatible migrations 001–006; start the API to apply migrations")
+			slog.Warn("Waiting for a compatible PostgreSQL schema; start the API to apply migrations")
 			warned = true
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("PostgreSQL schema unavailable or incompatible; API must apply migrations 001–006")
+			return errors.New("PostgreSQL schema unavailable or incompatible; start the API to apply migrations")
 		case <-ticker.C:
 		}
 	}

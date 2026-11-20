@@ -122,7 +122,8 @@ func Publish(ctx context.Context, db *sql.DB, e Execution, r Result) (published 
 	}
 	if r.Document != nil {
 		state, jobState = "ready", "completed"
-		err = tx.QueryRowContext(ctx, `INSERT INTO snapshots(link_id,generation,schema_version,document) VALUES($1,$2,$3,$4) RETURNING octet_length(document::text)`, e.LinkID, e.Generation, r.Document.SchemaVersion, raw).Scan(&documentBytes)
+		err = tx.QueryRowContext(ctx, `INSERT INTO snapshots(link_id,generation,schema_version,document,summary_config,summary_state)
+ VALUES($1,$2,$3,$4,NULLIF($5,''),CASE WHEN $5<>'' THEN 'processing' END) RETURNING octet_length(document::text)`, e.LinkID, e.Generation, r.Document.SchemaVersion, raw, r.SummaryConfigID).Scan(&documentBytes)
 		if err != nil {
 			return false, err
 		}

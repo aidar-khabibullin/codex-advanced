@@ -13,7 +13,7 @@ import (
 
 // statuses returns a bounded batch, or a keyset page of active cards.
 // @Summary Poll current user's link statuses
-// @Description Expired processing attempts are failed with reason timeout, independently of worker availability. server_time anchors the 30-second waiting message; reload does not reset requested_at or deadline_at.
+// @Description Expired processing attempts are failed with reason timeout, independently of worker availability. server_time anchors the 30-second waiting message; reload does not reset requested_at or deadline_at. Includes active summary generation for ready articles.
 // @Tags links
 // @Produce json
 // @Param ids query string false "Up to 100 comma-separated UUIDs; omitted to discover processing cards"
@@ -73,6 +73,7 @@ func (h libraryHandler) statuses(w http.ResponseWriter, r *http.Request) {
 
 // document returns the versioned text archive, never source HTML.
 // @Summary Read an archived text article
+// @Description Includes the current summary state when available, independently of article readability.
 // @Tags links
 // @Produce json
 // @Param id path string true "Link UUID"

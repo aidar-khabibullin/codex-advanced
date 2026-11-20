@@ -142,7 +142,7 @@ const docTemplate = `{
         },
         "/api/links/statuses": {
             "get": {
-                "description": "Expired processing attempts are failed with reason timeout, independently of worker availability. server_time anchors the 30-second waiting message; reload does not reset requested_at or deadline_at.",
+                "description": "Expired processing attempts are failed with reason timeout, independently of worker availability. server_time anchors the 30-second waiting message; reload does not reset requested_at or deadline_at. Includes active summary generation for ready articles.",
                 "produces": [
                     "application/json"
                 ],
@@ -358,6 +358,7 @@ const docTemplate = `{
         },
         "/api/links/{id}/document": {
             "get": {
+                "description": "Includes the current summary state when available, independently of article readability.",
                 "produces": [
                     "application/json"
                 ],
@@ -478,6 +479,95 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "retry_conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "415": {
+                        "description": "Unsupported Media Type",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/links/{id}/summary/retry": {
+            "post": {
+                "description": "Requires a session and matching Origin through the loopback proxy. Replay with the original attempt returns the current card without scheduling another attempt.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "links"
+                ],
+                "summary": "Retry a failed article summary",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Observed summary attempt",
+                        "name": "retry",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.retrySummaryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.retryLinkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "summary_retry_conflict",
                         "schema": {
                             "$ref": "#/definitions/httpapi.errorResponse"
                         }
@@ -967,6 +1057,18 @@ const docTemplate = `{
                 }
             }
         },
+        "httpapi.retrySummaryRequest": {
+            "type": "object",
+            "required": [
+                "attempt"
+            ],
+            "properties": {
+                "attempt": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
         "httpapi.saveLinkRequest": {
             "type": "object",
             "properties": {
@@ -1019,6 +1121,9 @@ const docTemplate = `{
                 "submitted_url": {
                     "type": "string"
                 },
+                "summary": {
+                    "$ref": "#/definitions/link.Summary"
+                },
                 "title": {
                     "type": "string"
                 },
@@ -1041,6 +1146,9 @@ const docTemplate = `{
                 },
                 "submitted_url": {
                     "type": "string"
+                },
+                "summary": {
+                    "$ref": "#/definitions/link.Summary"
                 },
                 "title": {
                     "type": "string"
@@ -1067,6 +1175,29 @@ const docTemplate = `{
                 },
                 "server_time": {
                     "type": "string"
+                }
+            }
+        },
+        "link.Summary": {
+            "type": "object",
+            "properties": {
+                "attempt": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "bullets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "processing",
+                        "ready",
+                        "failed"
+                    ]
                 }
             }
         },

@@ -37,6 +37,7 @@ type Result struct {
 	Document                *Document
 	Title, FinalURL, Reason string
 	Warnings                []string
+	SummaryConfigID         string
 }
 
 var codeLanguage = regexp.MustCompile(`^[a-z0-9_+#.-]{1,40}$`)

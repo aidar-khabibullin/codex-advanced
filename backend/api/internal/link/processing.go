@@ -21,6 +21,7 @@ type DocumentResponse struct {
 	SubmittedURL string                  `json:"submitted_url"`
 	Warnings     json.RawMessage         `json:"warnings" swaggertype:"array,string"`
 	Generation   int                     `json:"generation"`
+	Summary      *Summary                `json:"summary,omitempty"`
 }
 
 func (s *Service) Document(ctx context.Context, owner, id string) (DocumentResponse, error) {
@@ -30,9 +31,9 @@ func (s *Service) Document(ctx context.Context, owner, id string) (DocumentRespo
 	var out DocumentResponse
 	var state string
 	var version sql.NullInt64
-	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT l.state,COALESCE(l.title,''),l.submitted_url,l.warnings,l.generation,s.schema_version,s.document
- FROM links l LEFT JOIN snapshots s ON s.link_id=l.id AND s.generation=l.generation WHERE l.user_id=$1 AND l.id=$2`, owner, id).Scan(&state, &out.Title, &out.SubmittedURL, &out.Warnings, &out.Generation, &version, &raw)
+	var raw, summary []byte
+	err := s.db.QueryRowContext(ctx, `SELECT l.state,COALESCE(l.title,''),l.submitted_url,l.warnings,l.generation,s.schema_version,s.document,`+s.summaryProjection()+`
+ FROM links l LEFT JOIN snapshots s ON s.link_id=l.id AND s.generation=l.generation WHERE l.user_id=$1 AND l.id=$2`, owner, id).Scan(&state, &out.Title, &out.SubmittedURL, &out.Warnings, &out.Generation, &version, &raw, &summary)
 	if err != nil {
 		return out, err
 	}
@@ -45,6 +46,7 @@ func (s *Service) Document(ctx context.Context, owner, id string) (DocumentRespo
 	if !version.Valid || (version.Int64 != 1 && version.Int64 != linkprocessing.SchemaVersion) {
 		return out, linkprocessing.ErrDocument
 	}
+	out.Summary = s.visibleSummary(summary)
 	out.Document, err = linkprocessing.DecodeDocument(raw)
 	if err == nil && int64(out.Document.SchemaVersion) != version.Int64 {
 		err = linkprocessing.ErrDocument
@@ -68,13 +70,13 @@ func (s *Service) Statuses(ctx context.Context, owner string, ids []string, enco
 		args = append(args, id)
 		parts[i] = "$" + strconv.Itoa(i+2)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM links WHERE user_id=$1 AND id IN (`+strings.Join(parts, ",")+`) ORDER BY created_at DESC,id DESC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+s.cardColumns()+` FROM links WHERE user_id=$1 AND id IN (`+strings.Join(parts, ",")+`) ORDER BY created_at DESC,id DESC`, args...)
 	if err != nil {
 		return page, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		card, err := scanCard(rows)
+		card, err := s.scanCard(rows)
 		if err != nil {
 			return page, err
 		}

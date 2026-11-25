@@ -930,7 +930,7 @@ const docTemplate = `{
         },
         "/mcp": {
             "post": {
-                "description": "Stateless Streamable HTTP JSON-RPC with save/list/get/retry/delete tools and linkbook://links/{id} Markdown resources. Requires a profile-issued MCP Bearer token; every request is authorized as its owner. All requests containing Origin are forbidden. Tool errors use result.isError. See backend/api/mcp.md for the MCP contract.",
+                "description": "Stateless Streamable HTTP JSON-RPC with library tools, saved AI summaries and linkbook://links/{id} Markdown resources. Requires a profile-issued MCP Bearer token; every request is authorized as its owner. All requests containing Origin are forbidden. Tool errors use result.isError. See backend/api/mcp.md for the MCP contract.",
                 "consumes": [
                     "application/json"
                 ],

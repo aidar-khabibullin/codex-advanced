@@ -182,11 +182,12 @@ API предоставляет `/mcp` через официальный Go SDK `
 Каждый токен работает от имени владельца, без срока истечения до отзыва;
 в БД хранится только SHA-256 случайного секрета. `MCP_DEV_USER_EMAIL` больше не используется.
 
-Инструменты `save_link`, `list_links`, `get_link`, `retry_link` и `delete_link`
+Инструменты `save_link`, `list_links`, `get_link`, `get_article_summary`, `retry_link` и `delete_link`
 используют существующий `link.Service`. Список поддерживает `cursor` и `limit`,
 карточки содержат статус, `generation` и `resource_uri`. Ресурс
 `linkbook://links/{id}` возвращает сохранённую статью в Markdown (до 100 KiB,
-с уведомлением при обрезке). Для retry берите generation из `get_link`.
+с уведомлением при обрезке). По тому же ID `get_article_summary` возвращает
+состояние AI-саммари и три тезиса, когда они готовы. Для retry берите generation из `get_link`.
 Запросы с любым заголовком `Origin` отклоняются с 403. Исправимые ошибки
 инструментов возвращают `isError: true` с подсказкой.
 [Контракт и curl-примеры](backend/api/mcp.md).

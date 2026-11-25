@@ -37,7 +37,7 @@ func TestMCPListStateless(t *testing.T) {
 		t.Fatalf("tools/list: %d %s", w.Code, w.Body.String())
 	}
 	tools := response.Result.Tools
-	if len(tools) != 5 {
+	if len(tools) != 6 {
 		t.Fatalf("unexpected tools: %s", w.Body.String())
 	}
 	for _, tool := range tools {
@@ -114,17 +114,19 @@ func TestMCPToolContracts(t *testing.T) {
 			}
 		}
 		a := tool.Annotations
-		if a.ReadOnlyHint != (tool.Name == "list_links" || tool.Name == "get_link") || a.DestructiveHint == nil || *a.DestructiveHint != (tool.Name == "delete_link") || a.OpenWorldHint == nil || *a.OpenWorldHint {
+		readOnly := tool.Name == "list_links" || tool.Name == "get_link" || tool.Name == "get_article_summary"
+		if a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != (tool.Name == "delete_link") || a.OpenWorldHint == nil || *a.OpenWorldHint {
 			t.Fatalf("annotations: %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"save_link", "list_links", "get_link", "retry_link", "delete_link"} {
+	for _, name := range []string{"save_link", "list_links", "get_link", "get_article_summary", "retry_link", "delete_link"} {
 		if !seen[name] {
 			t.Fatalf("missing %s", name)
 		}
 	}
 	for _, call := range []string{
 		`{"name":"get_link","arguments":{"id":"bad"}}`,
+		`{"name":"get_article_summary","arguments":{"id":"bad"}}`,
 		`{"name":"delete_link","arguments":{"id":"bad"}}`,
 		`{"name":"retry_link","arguments":{"id":"00000000-0000-0000-0000-000000000000","generation":0}}`,
 		`{"name":"list_links","arguments":{"limit":0}}`,

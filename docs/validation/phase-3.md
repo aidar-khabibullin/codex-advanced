@@ -76,4 +76,4 @@ UX-ревью по ui-ux-pro-max: ошибки объявляются через
 разрешениях и отдельный реальный интеграционный сценарий — успешно.
 Расширенный полный набор: **91 passed** за 13,3 минуты, включая все четыре
 длительных recovery-сценария. Итог также зафиксирован в
-[PR #17](https://github.com/AlariCode/32-codex-advanced/pull/17).
+[PR #17](https://github.com/aidar-khabibullin/codex-advanced/pull/17).

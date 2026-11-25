@@ -9,6 +9,7 @@ import (
 	"linkbook/api/internal/user"
 	"linkbook/linkprocessing"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,9 @@ func TestMCPIntegrationSave(t *testing.T) {
 }
 
 func TestMCPIntegrationLibrary(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "https://example.com/v1")
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("OPENAI_MODEL", "test-model")
 	f := newRegistrationFixture(t)
 	_, owner := librarySession(t, f)
 	_, other := librarySession(t, f)
@@ -117,7 +121,7 @@ func TestMCPIntegrationLibrary(t *testing.T) {
 	if card.Generation != 1 || card.State != "processing" {
 		t.Fatalf("get: %+v", card)
 	}
-	for _, name := range []string{"get_link", "retry_link", "delete_link"} {
+	for _, name := range []string{"get_link", "get_article_summary", "retry_link", "delete_link"} {
 		args := map[string]any{"id": foreign.ID}
 		if name == "retry_link" {
 			args["generation"] = 1
@@ -172,7 +176,11 @@ func TestMCPIntegrationLibrary(t *testing.T) {
 			t.Fatalf("claim: %v", err)
 		}
 		doc := linkprocessing.Document{SchemaVersion: 1, Blocks: []linkprocessing.Block{{Kind: "paragraph", Text: "Saved article body."}}}
-		ok, err := linkprocessing.Publish(t.Context(), f.db, *execution, linkprocessing.Result{Document: &doc, Title: "Article"})
+		result := linkprocessing.Result{Document: &doc, Title: "Article"}
+		if execution.LinkID == first.ID {
+			result.SummaryConfigID = linkprocessing.SummaryConfigFromEnv().ID()
+		}
+		ok, err := linkprocessing.Publish(t.Context(), f.db, *execution, result)
 		if err != nil || !ok {
 			t.Fatalf("publish: %v %v", ok, err)
 		}
@@ -183,12 +191,40 @@ func TestMCPIntegrationLibrary(t *testing.T) {
 	if !strings.Contains(read(first.ID, false), "Saved article body.") {
 		t.Fatal("article text missing")
 	}
+	summary := func(id string) *link.Summary {
+		t.Helper()
+		var out mcpSummaryOutput
+		call("get_article_summary", mcpIDInput{ID: id}, false, &out)
+		if out.ID != id {
+			t.Fatalf("wrong summary link ID: %s", out.ID)
+		}
+		return out.Summary
+	}
+	if summary(second.ID) != nil {
+		t.Fatal("unexpected summary for a link without a summary job")
+	}
+	if s := summary(first.ID); s == nil || s.State != "processing" || s.Attempt != 1 || s.Bullets != nil {
+		t.Fatalf("processing summary: %+v", s)
+	}
+	if _, err := f.db.Exec(`UPDATE snapshots SET summary_state='failed' WHERE link_id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := summary(first.ID); s == nil || s.State != "failed" || s.Attempt != 1 || s.Bullets != nil {
+		t.Fatalf("failed summary: %+v", s)
+	}
+	if _, err := f.db.Exec(`UPDATE snapshots SET summary_state='ready', summary_attempt=2, summary_bullets='["Раз.","Два.","Три."]' WHERE link_id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := summary(first.ID); s == nil || s.State != "ready" || s.Attempt != 2 || !slices.Equal(s.Bullets, []string{"Раз.", "Два.", "Три."}) {
+		t.Fatalf("ready summary: %+v", s)
+	}
 	var deleted mcpDeleteOutput
 	call("delete_link", mcpIDInput{ID: first.ID}, false, &deleted)
 	if !deleted.Deleted || deleted.ID != first.ID {
 		t.Fatalf("delete: %+v", deleted)
 	}
 	call("get_link", mcpIDInput{ID: first.ID}, true, nil)
+	call("get_article_summary", mcpIDInput{ID: first.ID}, true, nil)
 	call("delete_link", mcpIDInput{ID: first.ID}, true, nil)
 	read(first.ID, true)
 	var count int

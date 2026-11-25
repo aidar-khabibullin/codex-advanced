@@ -39,20 +39,28 @@ Cookie сайта не заменяет MCP-токен; MCP-токен не за
 Каждый объявляет inputSchema с описаниями полей, outputSchema и annotations.
 Успех содержит `structuredContent` и тот же JSON в текстовом `content`.
 
-| Инструмент    | Вход                                                      | Результат                             | Когда вызывать                                                                              |
-| ------------- | --------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `save_link`   | обязательный `url` — абсолютный HTTP(S) URL               | `id`, `url`, `created`                | Сохранить ссылку по просьбе пользователя; дубликат возвращает прежний ID и `created: false` |
-| `list_links`  | необязательные `cursor`, `limit` (1–100, по умолчанию 20) | `links`, `next_cursor`, `server_time` | Просмотреть библиотеку или найти ID; для следующей страницы передать `next_cursor`          |
-| `get_link`    | обязательный `id` — UUID                                  | Карточка                              | Проверить обработку, получить generation перед retry                                        |
-| `retry_link`  | обязательные `id`, положительный `generation` из get_link | Карточка                              | Повторить failed/unavailable по просьбе пользователя                                        |
-| `delete_link` | обязательный `id` — UUID                                  | `id`, `deleted: true`                 | Безвозвратно удалить ссылку, архив и задания по просьбе пользователя                        |
+| Инструмент            | Вход                                                      | Результат                             | Когда вызывать                                                                              |
+| --------------------- | --------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `save_link`           | обязательный `url` — абсолютный HTTP(S) URL               | `id`, `url`, `created`                | Сохранить ссылку по просьбе пользователя; дубликат возвращает прежний ID и `created: false` |
+| `list_links`          | необязательные `cursor`, `limit` (1–100, по умолчанию 20) | `links`, `next_cursor`, `server_time` | Просмотреть библиотеку или найти ID; для следующей страницы передать `next_cursor`          |
+| `get_link`            | обязательный `id` — UUID                                  | Карточка                              | Проверить обработку, получить generation перед retry                                        |
+| `get_article_summary` | обязательный `id` — UUID                                  | `id`, необязательный объект `summary` | Получить AI-саммари статьи по ID из `list_links` или `save_link`                            |
+| `retry_link`          | обязательные `id`, положительный `generation` из get_link | Карточка                              | Повторить failed/unavailable по просьбе пользователя                                        |
+| `delete_link`         | обязательный `id` — UUID                                  | `id`, `deleted: true`                 | Безвозвратно удалить ссылку, архив и задания по просьбе пользователя                        |
 
 Карточка содержит поля `link.Card`: `id`, `submitted_url`, `title`, `state`,
 `generation`, `reason`, `warnings` (массив строк), `created_at`, `requested_at`,
 `deadline_at`, `can_read`, а также `resource_uri: linkbook://links/<id>`.
 `links` отсортированы от новых к старым; пустой `next_cursor` означает конец.
 
-`list_links` и `get_link` имеют `readOnlyHint: true`. Save и retry имеют
+Инструмент `get_article_summary` читает сохранённое саммари. Тот же объект
+`summary` доступен в карточке. Поле `summary.state` показывает состояние генерации,
+а `summary.attempt` — номер попытки. В состоянии `ready` поле `summary.bullets`
+содержит три тезиса на языке статьи. При `processing` можно повторить чтение позже.
+При `failed` повторная генерация доступна в библиотеке на сайте. Если для статьи
+нет доступного саммари, инструмент возвращает только `id`.
+
+`list_links`, `get_link` и `get_article_summary` имеют `readOnlyHint: true`. Save и retry имеют
 `destructiveHint: false`; delete — `true`. Все инструменты объявляют
 `openWorldHint: false`: они работают с библиотекой, загрузку выполняет Worker.
 Save, retry и delete объявляют `idempotentHint: true` (повторное удаление
@@ -108,9 +116,15 @@ curl -sS http://127.0.0.1:8080/mcp \
   -H "Authorization: Bearer $LINKBOOK_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  --data '{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"linkbook://links/<id>"}}'
+  --data '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_article_summary","arguments":{"id":"<id>"}}}'
+
+curl -sS http://127.0.0.1:8080/mcp \
+  -H "Authorization: Bearer $LINKBOOK_MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"linkbook://links/<id>"}}'
 ```
 
-Проверки: `make check`, `make test`. MCP-тесты проверяют контракты всех пяти
+Проверки: `make check`, `make test`. MCP-тесты проверяют контракты всех шести
 инструментов, annotations, пагинацию, изоляцию владельцев, retry и его повтор,
-каскадное удаление, ошибки, чтение статьи, Markdown v1/v2 и UTF-8 обрезку.
+каскадное удаление, ошибки, чтение статьи и её саммари, Markdown v1/v2 и UTF-8 обрезку.

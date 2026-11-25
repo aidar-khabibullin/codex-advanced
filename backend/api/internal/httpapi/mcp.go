@@ -54,7 +54,7 @@ type mcpSaveOutput struct {
 
 // newMCPHandler exposes the SDK's Streamable HTTP transport without sessions.
 // @Summary MCP server (Bearer token)
-// @Description Stateless Streamable HTTP JSON-RPC with save/list/get/retry/delete tools and linkbook://links/{id} Markdown resources. Requires a profile-issued MCP Bearer token; every request is authorized as its owner. All requests containing Origin are forbidden. Tool errors use result.isError. See backend/api/mcp.md for the MCP contract.
+// @Description Stateless Streamable HTTP JSON-RPC with library tools, saved AI summaries and linkbook://links/{id} Markdown resources. Requires a profile-issued MCP Bearer token; every request is authorized as its owner. All requests containing Origin are forbidden. Tool errors use result.isError. See backend/api/mcp.md for the MCP contract.
 // @Tags mcp
 // @Accept json
 // @Produce json
@@ -116,6 +116,10 @@ type mcpPage struct {
 	Links      []mcpCard `json:"links"`
 	NextCursor string    `json:"next_cursor"`
 	ServerTime time.Time `json:"server_time"`
+}
+type mcpSummaryOutput struct {
+	ID      string        `json:"id"`
+	Summary *link.Summary `json:"summary,omitempty" jsonschema:"Saved AI summary and generation status. Omitted when no summary is available for this link."`
 }
 type mcpDeleteOutput struct {
 	ID      string `json:"id"`
@@ -181,6 +185,20 @@ func registerMCPTools(server *mcp.Server, links *link.Service, owner string) {
 		}
 		card, err := links.Get(ctx, owner, input.ID)
 		return nil, mcpLinkCard(card), mcpLinkError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_article_summary",
+		Description: "Read the saved article's AI summary by link ID. A ready summary contains three bullets in the article's language. If processing, call again later. Reading does not start generation.",
+		Annotations: mcpAnnotations(true, false, false),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input mcpIDInput) (*mcp.CallToolResult, mcpSummaryOutput, error) {
+		if err := mcpValidateID(input.ID); err != nil {
+			return nil, mcpSummaryOutput{}, err
+		}
+		card, err := links.Get(ctx, owner, input.ID)
+		if err != nil {
+			return nil, mcpSummaryOutput{}, mcpLinkError(err)
+		}
+		return nil, mcpSummaryOutput{ID: card.ID, Summary: card.Summary}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "retry_link", Description: "Restart processing of a failed or unavailable saved link. Call when the user requests another attempt, using generation from get_link; reuse that generation if the response was lost.", Annotations: mcpAnnotations(false, false, true)}, func(ctx context.Context, _ *mcp.CallToolRequest, input mcpRetryInput) (*mcp.CallToolResult, mcpCard, error) {
 		if err := mcpValidateID(input.ID); err != nil {

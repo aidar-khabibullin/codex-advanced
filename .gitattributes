@@ -1,0 +1,4 @@
+# GitHub Linguist: exclude generated, vendored and documentation files from language stats
+backend/api/docs/** linguist-generated
+.agents/** linguist-vendored
+docs/** linguist-documentation
